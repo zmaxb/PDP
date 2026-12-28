@@ -1,0 +1,7 @@
+{
+  "commits": { "subject": "{type}({scope}): {summary}" },
+  "pullRequests": { "release": "Release {project} {version}" },
+  "tags": { "component": "{component}-v{version}" },
+  "artifact": "{project}-{version}-{platform}-{arch}.{extension}",
+  "report": "{date}-{operation}-{version}.md"
+}

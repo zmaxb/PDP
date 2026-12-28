@@ -1,0 +1,114 @@
+{
+  "status": {
+    "args": [
+      "status"
+    ],
+    "description": "Show local feature changes and integration into remote DEV and MAIN"
+  },
+  "pup": {
+    "args": [
+      "update",
+      "prev-checked"
+    ],
+    "description": "Update Preview from current feature branch"
+  },
+  "pups": {
+    "args": [
+      "update",
+      "prev-checked",
+      "--all-features"
+    ],
+    "description": "Update Preview from all feature branches"
+  },
+  "dup": {
+    "args": [
+      "update",
+      "dev-checked"
+    ],
+    "description": "Integrate the current feature branch and update DEV"
+  },
+  "public": {
+    "args": [
+      "public",
+      "personal"
+    ],
+    "description": "Deliver the current stable packages to the five personal devices"
+  },
+  "prerelease": {
+    "args": [
+      "prerelease",
+      "dev"
+    ],
+    "description": "Prepare and test the current DEV revision across all applications before updating DEV Web"
+  },
+  "release": {
+    "args": [
+      "release",
+      "prod"
+    ],
+    "description": "Test the DEV merge candidate and deliver the approved Server and Desktop release to Production"
+  },
+  "commit": {
+    "args": [
+      "commit",
+      "current"
+    ],
+    "description": "Commit changes in the current feature worktree"
+  },
+  "commits": {
+    "args": [
+      "commit",
+      "all"
+    ],
+    "description": "Commit changes in all local feature worktrees"
+  },
+  "pupc": {
+    "args": [
+      "update",
+      "prev-checked",
+      "--commit"
+    ],
+    "description": "Commit changes in the current feature worktree and update Preview from current feature branch"
+  },
+  "pupsc": {
+    "args": [
+      "update",
+      "prev-checked",
+      "--all-features",
+      "--commit"
+    ],
+    "description": "Commit changes in all local feature worktrees and update Preview from all feature branches"
+  },
+  "dupc": {
+    "args": [
+      "update",
+      "dev-checked",
+      "--commit"
+    ],
+    "description": "Commit changes in the current feature worktree and integrate the current feature branch and update DEV"
+  },
+  "prune": {
+    "args": [
+      "prune",
+      "dev"
+    ],
+    "description": "Delete integrated feature branches locally and on the DEV remote, including worktrees and uncommitted files"
+  },
+  "dups": {
+    "args": [
+      "update",
+      "dev-checked",
+      "--all-features"
+    ],
+    "description": "Integrate all feature branches and update DEV"
+  },
+  "dupsc": {
+    "args": [
+      "update",
+      "dev-checked",
+      "--all-features",
+      "--commit"
+    ],
+    "description": "Commit changes in all local feature worktrees and integrate all feature branches and update DEV"
+  }
+}

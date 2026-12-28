@@ -1,0 +1,7 @@
+{
+  "name": "@zmaxb/pdp",
+  "private": true,
+  "license": "MIT",
+  "exports": { ".": "./src/pdp.mjs", "./conventions": "./conventions/index.mjs", "./gitflow": "./gitflow/index.mjs" },
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}
