@@ -7,3 +7,4 @@ Write repository material in English. Use the owner's language in conversation. 
 - Follow [Conventions](docs/gitflow.md#conventions) for commits, squashes, pull requests and releases. Respect project overrides and explicit owner wording. Each project chooses its branch names.
 - Keep machine paths, hostnames, credentials, operational state and private artifacts outside this repository.
 - A documentation request gives no permission to run operations in another project. Check links and examples and report what you verified. Distinguish expected behavior from measured results.
+- Run [Prune](docs/gitflow.md#prune) only on explicit request. Report each retained branch and its reason, including any preserved worktree location. Never force removal, clear files or unlock a checkout to make it eligible.

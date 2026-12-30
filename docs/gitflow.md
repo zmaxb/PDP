@@ -86,15 +86,20 @@ GitFlow reads both remote tips in one request. It never fetches missing objects 
 
 ## Prune
 
-**Destructive.** `-prune` (`prune dev`) deletes integrated feature branches locally and on the configured remote. It forcibly removes their linked worktrees, including locked ones. Staged and unstaged edits, untracked files, ignored files, local settings and build outputs can be lost permanently. There is no file inspection, backup or confirmation prompt.
+Run `-prune` (`prune dev`) only on explicit request. DEV updates never trigger it. A branch is eligible only when **every** local and remote tip is confirmed in remote DEV and its worktree is safe to remove.
 
-Save anything you need before running it. Run from a checkout you intend to keep. DEV updates never trigger Prune.
+Status and Prune use the same DEV evidence. The tip must be an ancestor of DEV or match the latest `PDP-Feature` entry for that name in DEV's first-parent history. New edits count even before the first feature commit and after a squash. MAIN status can also follow DEV through a release merge.
 
-- **Integration.** Every existing local and remote tip must be an ancestor of remote DEV or match the latest first-parent `PDP-Feature` entry for that branch. One unconfirmed tip keeps both copies. Only configured feature branches are eligible.
-- **Worktrees.** The primary and calling worktrees and their branches stay in place.
-- **Revisions.** GitFlow checks remote DEV again before deletion, uses an atomic push with explicit leases, rechecks worktree branches and revisions before removal and deletes local refs at the inspected SHA only.
+**KEPT** protects the worktree and both branch refs. The result gives a reason and a blocking path when available.
 
-`DELETED` confirms removal. `KEPT` gives the reason for retaining a branch. Remote deletion happens first. If the operation stops, inspect `changes` and `UNCONFIRMED` entries for partial results.
+- Staged or unstaged edits, deletions, nonignored untracked files and conflicts keep the branch.
+- Primary, calling, locked, ambiguous or unavailable worktrees stay in place. Unfinished Git operations, hidden index entries and inconclusive checks also prevent removal.
+
+**Ignored files are disposable.** Status and Prune use the same Git status check without `--ignored`. Git applies its normal ignore rules. Removing a worktree also removes ignored files such as build outputs and local `.env` files. Removing a symlink leaves its external target intact. Keep irreplaceable files outside the checkout. Tracked edits still count even if the path matches an ignore rule.
+
+Prune rechecks the branch and worktree after planning. It briefly moves a clean linked checkout to a private sibling directory with Git, checks it again and asks Git to remove it without force. This keeps writes to the original path separate from deletion. If changes appear, Prune puts the checkout back when possible. If the path has been reused or Git refuses the move back, the result identifies the preserved location. After an interruption use `git worktree list` to locate it. Git cannot coordinate writes through already-open file handles. Lock an actively used clean worktree with `git worktree lock` to reserve it.
+
+Only then does Prune delete eligible remote refs with explicit leases and local refs at their inspected revisions. **DELETED** confirms removal. If a later step fails, inspect `changes` and `UNCONFIRMED` for partial effects. A clean checkout may already be gone if the server refuses deletion. Prune never commits, stashes, resets or cleans files.
 
 ## Git effects and continuation
 

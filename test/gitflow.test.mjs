@@ -702,50 +702,202 @@ test('prune uses remote DEV, preserves newer remote work and ignores a local-onl
     assert.equal(run('-prune','--all-features').status,'BLOCKED');
 });
 
-test('explicit prune discards all local files in an integrated locked worktree', t => {
-    const { run, local, root, origin } = fixture(t);
-    const tree = join(root, '..', 'other');
-    local('worktree', 'add', tree, 'feature/a');
-    local('push', 'origin', 'feature/a');
-    pass(run('-dups'));
-    writeFileSync(join(tree, 'a'), 'staged');
-    git(tree, 'add', 'a');
-    writeFileSync(join(tree, 'base'), 'unstaged');
-    writeFileSync(join(tree, 'draft'), 'untracked');
-    writeFileSync(join(tree, '.gitignore'), '.env\n.artifacts/\n');
-    writeFileSync(join(tree, '.env'), 'local configuration');
-    mkdirSync(join(tree, '.artifacts'));
-    writeFileSync(join(tree, '.artifacts', 'output'), 'generated');
-    symlinkSync(root, join(tree, 'link'));
-    local('worktree', 'lock', tree);
-    const result = pass(run('-prune'));
-    assert.equal(result.output.branches.find(item => item.branch === 'feature/a').result, 'DELETED');
+function pruneFixture(t) {
+    const f = fixture(t);
+    const tree = join(f.root, '..', 'working feature');
+    const branch = 'feature/new';
+    f.local('worktree', 'add', '-b', branch, tree, 'dev');
+    f.local('push', 'origin', branch);
+    const repo = repository(f.project);
+    const at = (...args) => git(tree, ...args);
+    function kept(pattern) {
+        const result = pruneFeatures(repo);
+        assert.equal(result.status, undefined, result.error);
+        const row = result.branches.find(item => item.branch === branch);
+        assert.equal(row.result, 'KEPT');
+        assert.match(row.reason, pattern);
+        assert.equal(f.local('rev-parse', branch), f.base);
+        assert.equal(f.tip(branch), f.base);
+        assert.deepEqual(result.changes, []);
+    }
+    return { ...f, tree, branch, at, repo, kept };
+}
+
+test('Status and Prune agree on ignored files, directories and external links', t => {
+    const { run, at, root, tree, branch, local, origin } = pruneFixture(t);
+    writeFileSync(join(root, '.git/info/exclude'), '.env\nbuild/\nsettings\n');
+    writeFileSync(join(tree, '.env'), 'local fixture');
+    mkdirSync(join(tree, 'build'));
+    writeFileSync(join(tree, 'build/output'), 'generated');
+    symlinkSync(join(root, 'base'), join(tree, 'settings'));
+    assert.equal(at('status', '--porcelain'), '');
+    const row = pass(run('-status')).output.branches.find(item => item.branch === branch);
+    assert.equal(row.changes, 0);
+    assert.equal(row.dev, 'integrated');
+    assert.equal(pass(run('-prune')).output.branches.find(item => item.branch === branch).result, 'DELETED');
     assert.equal(existsSync(tree), false);
-    assert.equal(local('branch', '--list', 'feature/a'), '');
-    assert.equal(git(origin, 'branch', '--list', 'feature/a'), '');
+    assert.equal(local('branch', '--list', branch), '');
+    assert.equal(git(origin, 'branch', '--list', branch), '');
     assert.equal(readFileSync(join(root, 'base'), 'utf8'), 'initial\n');
 });
 
-test('prune stops before removing a worktree whose revision moved during push', t => {
-    const { run, local, root, project, a } = fixture(t);
-    const tree = join(root, '..', 'moving');
+test('a Git ignore exception keeps the entire checkout and both refs', t => {
+    const f = pruneFixture(t);
+    writeFileSync(join(f.root, '.git/info/exclude'), 'build/*\n!build/draft\n');
+    mkdirSync(join(f.tree, 'build'));
+    writeFileSync(join(f.tree, 'build/output'), 'generated');
+    writeFileSync(join(f.tree, 'build/draft'), 'work');
+    f.kept(/Untracked.*draft/);
+    assert.equal(readFileSync(join(f.tree, 'build/output'), 'utf8'), 'generated');
+});
+
+test('tracked changes remain protected even when the path matches an ignore rule', t => {
+    const f = pruneFixture(t);
+    writeFileSync(join(f.root, '.git/info/exclude'), 'base\n');
+    writeFileSync(join(f.tree, 'base'), 'editing');
+    f.kept(/Unstaged.*base/);
+});
+
+for (const [kind, pattern, change] of [
+    ['unstaged edits', /Unstaged.*base/, ({ tree }) => writeFileSync(join(tree, 'base'), 'editing')],
+    ['staged edits', /Staged.*base/, ({ tree, at }) => { writeFileSync(join(tree, 'base'), 'editing'); at('add', 'base'); }],
+    ['deletions', /delet.*base/i, ({ tree }) => rmSync(join(tree, 'base'))],
+    ['staged deletions', /delet.*base/i, ({ at }) => at('rm', 'base')],
+    ['untracked files', /Untracked.*draft/, ({ tree }) => writeFileSync(join(tree, 'draft'), 'editing')],
+    ['locked checkouts', /Locked/, ({ local, tree }) => local('worktree', 'lock', tree)],
+    ['hidden edits', /base/, ({ at, tree }) => {
+        at('update-index', '--assume-unchanged', 'base');
+        writeFileSync(join(tree, 'base'), 'hidden');
+    }],
+    ['unfinished merges', /MERGE_HEAD/, ({ at }) => writeFileSync(at('rev-parse', '--git-path', 'MERGE_HEAD'), at('rev-parse', 'HEAD'))],
+    ['index writes', /index.lock/, ({ at }) => writeFileSync(at('rev-parse', '--git-path', 'index.lock'), '')],
+]) test('prune keeps both refs and the entire worktree with ' + kind, t => {
+    const f = pruneFixture(t);
+    change(f);
+    const snapshot = () => [f.at('status', '--porcelain', '--ignored'), f.at('ls-files', '-s')];
+    const before = snapshot();
+    f.kept(pattern);
+    assert.deepEqual(snapshot(), before);
+});
+
+test('prune preserves both refs when a linked checkout cannot be inspected', t => {
+    const f = pruneFixture(t);
+    rmSync(f.tree, { recursive: true });
+    f.kept(/unavailable/i);
+});
+
+test('prune protects the original branch during a detached rebase', t => {
+    const f = pruneFixture(t);
+    f.at('switch', '--detach');
+    const dir = f.at('rev-parse', '--git-path', 'rebase-merge');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'head-name'), 'refs/heads/' + f.branch + '\n');
+    f.kept(/rebase/);
+});
+
+test('status and prune protect both new work and edits after a squash alongside a clean feature', t => {
+    const { run, local, root, tip, a } = fixture(t);
+    const tree = join(root, '..', 'editing');
     local('worktree', 'add', tree, 'feature/a');
     local('push', 'origin', 'feature/a');
     pass(run('-dups'));
-    const repo = repository(project);
-    const command = repo.git;
-    let next;
-    repo.git = (...args) => {
+    local('switch', 'dev');
+    const fresh = join(root, '..', 'fresh');
+    local('worktree', 'add', '-b', 'feature/fresh', fresh, 'dev');
+    writeFileSync(join(fresh, 'draft'), 'new');
+    writeFileSync(join(tree, 'a'), 'continued');
+    const status = pass(run('-status')).output.branches;
+    assert.deepEqual(status.map(i => i.dev), ['partial', 'integrated', 'pending']);
+    assert.deepEqual(pass(run('-prune')).output.branches.map(i => i.result), ['KEPT', 'DELETED', 'KEPT']);
+    assert.equal(tip('feature/a'), a);
+    assert.equal(readFileSync(join(tree, 'a'), 'utf8'), 'continued');
+    assert.equal(readFileSync(join(fresh, 'draft'), 'utf8'), 'new');
+});
+
+test('prune rechecks after planning when another agent starts editing', t => {
+    const f = pruneFixture(t);
+    const tip = f.repo.tip;
+    f.repo.tip = name => {
+        writeFileSync(join(f.tree, 'late'), 'parallel edit');
+        return tip(name);
+    };
+    f.kept(/late/);
+    assert.equal(readFileSync(join(f.tree, 'late'), 'utf8'), 'parallel edit');
+});
+
+test('prune returns a worktree with a late untracked file to its original path', t => {
+    const f = pruneFixture(t);
+    writeFileSync(join(f.root, '.git/info/exclude'), '.env\n');
+    const gitCommand = f.repo.git;
+    f.repo.git = (...args) => {
+        if (args[1] === 'move' && args[3] === f.tree) writeFileSync(join(f.tree, 'draft'), 'parallel edit');
+        return gitCommand(...args);
+    };
+    f.kept(/Untracked.*draft/);
+    assert.equal(readFileSync(join(f.tree, 'draft'), 'utf8'), 'parallel edit');
+    assert.equal(f.at('branch', '--show-current'), f.branch);
+});
+
+test('prune never overwrites a parallel writer that recreates the original path', t => {
+    const f = pruneFixture(t);
+    const command = f.repo.git;
+    let moved;
+    f.repo.git = (...args) => {
         const result = command(...args);
-        if (args[0] === 'push') next = commit(tree, 'late', 'new work');
+        if (args[1] === 'move' && args[3] === f.tree) {
+            moved = args.at(-1);
+            mkdirSync(f.tree);
+            writeFileSync(join(f.tree, 'draft'), 'new file');
+            writeFileSync(join(moved, 'base'), 'open editor');
+        }
         return result;
     };
-    const result = pruneFeatures(repo);
-    assert.equal(result.status, 'BLOCKED');
-    assert.match(result.error, /Worktree changed/);
-    assert.deepEqual(result.changes, [{ branch: 'feature/a', removed: 'origin', revision: a }]);
-    assert.equal(local('rev-parse', 'feature/a'), next);
-    assert.equal(readFileSync(join(tree, 'late'), 'utf8'), 'new work\n');
+    f.kept(/Original path in use.*Preserved worktree/);
+    assert.equal(readFileSync(join(f.tree, 'draft'), 'utf8'), 'new file');
+    assert.equal(readFileSync(join(moved, 'base'), 'utf8'), 'open editor');
+    assert.equal(git(moved, 'branch', '--show-current'), f.branch);
+});
+
+test('Git can refuse the final removal when a parallel writer adds an untracked file', t => {
+    const f = pruneFixture(t);
+    const gitCommand = f.repo.git;
+    f.repo.git = (...args) => {
+        if (args[0] === 'worktree' && args[1] === 'remove') {
+            assert.ok(!args.includes('--force'));
+            writeFileSync(join(args.at(-1), 'late'), 'still here');
+        }
+        return gitCommand(...args);
+    };
+    f.kept(/Git refused/);
+    assert.equal(readFileSync(join(f.tree, 'late'), 'utf8'), 'still here');
+});
+
+test('prune preserves a concurrent commit made after the initial inspection', t => {
+    const f = pruneFixture(t);
+    const tip = f.repo.tip;
+    let next;
+    f.repo.tip = name => {
+        next ??= commit(f.tree, 'late', 'new work');
+        return tip(name);
+    };
+    const result = pruneFeatures(f.repo);
+    assert.equal(result.branches.find(item => item.branch === f.branch).result, 'KEPT');
+    assert.equal(f.at('rev-parse', 'HEAD'), next);
+    assert.equal(f.tip(f.branch), f.base);
+    assert.equal(readFileSync(join(f.tree, 'late'), 'utf8'), 'new work\n');
+});
+
+test('Status and Prune ignore feature trailers from side histories of DEV', t => {
+    const { run, local, root, a } = fixture(t);
+    local('switch', '-c', 'side', 'dev');
+    commit(root, 'side', 'unrelated');
+    local('commit', '--amend', '--no-edit', '--trailer', 'PDP-Feature: feature/a ' + a);
+    local('switch', 'dev');
+    local('merge', '--no-ff', 'side', '-m', 'Merge side');
+    local('push', 'origin', 'dev');
+    assert.equal(pass(run('-status')).output.branches[0].dev, 'pending');
+    assert.equal(pass(run('-prune')).output.branches[0].result, 'KEPT');
+    assert.equal(local('rev-parse', 'feature/a'), a);
 });
 
 test('prune preserves local branches when the remote rejects deletion', t => {

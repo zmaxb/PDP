@@ -92,7 +92,7 @@
       "prune",
       "dev"
     ],
-    "description": "Delete integrated feature branches locally and on the DEV remote, including worktrees and uncommitted files"
+    "description": "Remove integrated feature branches locally and on the DEV remote, preserving worktrees with local changes"
   },
   "dups": {
     "args": [

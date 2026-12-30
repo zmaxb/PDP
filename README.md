@@ -33,7 +33,7 @@ All eight aliases run Basic tests. Standalone `update prev` and `update dev` sel
 
 - `-commit` commits edits in the current feature worktree.
 - `-commits` commits edits in every changed local feature worktree.
-- [`-prune`](docs/gitflow.md#prune) deletes integrated feature branches locally and on the remote. **It also deletes their linked worktrees and all uncommitted files, even in locked worktrees.** It runs only on request.
+- [`-prune`](docs/gitflow.md#prune) removes integrated feature branches and clean linked worktrees on explicit request. Git-visible changes, locks and uncertain state keep both branch copies. **Ignored files are removed with the worktree.**
 
 ### Releases and devices
 

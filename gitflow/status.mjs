@@ -1,26 +1,43 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 
 function read(root, ...args) {
-    return execFileSync('git', ['--no-optional-locks', '--no-replace-objects', ...args], {
+    const result = spawnSync('git', ['--no-optional-locks', '--no-replace-objects', ...args], {
         cwd: root, encoding: 'utf8', stdio: 'pipe', maxBuffer: 32 * 1024 * 1024,
         env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' },
     });
+    if (result.status !== 0 || (args.includes('status') && result.stderr)) {
+        const error = result.error ?? new Error(result.stderr?.trim() || 'Cannot read Git state');
+        error.status = result.status;
+        throw error;
+    }
+    return result.stdout;
 }
 
-function changedFiles(path, ref, sha) {
-    if (!path) return null;
+// Status and Prune use the same Git-visible changes.
+export function worktreeState(path, ref, sha) {
+    if (!path) return { count: null, reason: 'Ambiguous worktree' };
     try {
-        const records = read(path, 'status', '--porcelain=v2', '--branch', '--renames', '-z', '--untracked-files=all',
+        const records = read(path, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
+            'status', '--porcelain=v2', '--branch', '--renames', '-z', '--untracked-files=all',
             '--ignore-submodules=none').split('\0');
-        if (!records.includes('# branch.oid ' + sha) || !records.includes('# branch.head ' + ref)) return null;
-        let count = 0;
+        if (!records.includes('# branch.oid ' + sha) || !records.includes('# branch.head ' + ref))
+            return { count: null, reason: 'Worktree revision or branch changed' };
+        let count = 0, reason;
         for (let i = 0; i < records.length; i++) {
-            if (!records[i] || records[i].startsWith('#')) continue;
-            if (records[i].startsWith('2 ')) i++; // Original path of a rename.
+            const line = records[i];
+            if (!line || line.startsWith('#')) continue;
+            const [type, xy] = line.split(' ', 2);
+            if (type === '?') reason ??= 'Untracked file: ' + line.slice(2);
+            else {
+                const name = line.split(' ').slice(type === '2' ? 9 : type === 'u' ? 10 : 8).join(' ');
+                const kind = type === 'u' ? 'Conflict' : xy[0] === '.' ? 'Unstaged' : 'Staged';
+                reason ??= kind + (xy.includes('D') ? ' deletion: ' : ' change: ') + name;
+                if (type === '2') i++;
+            }
             count++;
         }
-        return count;
-    } catch { return null; }
+        return { count, reason };
+    } catch (error) { return { count: null, reason: 'Cannot inspect worktree: ' + error.message }; }
 }
 
 function relation(root, first, last) {
@@ -28,15 +45,16 @@ function relation(root, first, last) {
     catch (error) { return error.status === 1 ? false : null; }
 }
 
-function target(root, tip) {
+export function integrationStatus(root, tip, firstParent = true) {
     if (!tip) return () => 'unknown';
     const recorded = new Map();
     const shallow = read(root, 'rev-parse', '--is-shallow-repository').trim() === 'true';
     try {
         // MAIN may contain DEV squash commits through the second parent of a release merge.
-        const history = read(root, 'log', '--topo-order', '--format=%(trailers:key=PDP-Feature,valueonly,unfold)', tip);
+        const history = read(root, 'log', firstParent ? '--first-parent' : '--topo-order', '--format=%(trailers:key=PDP-Feature,valueonly,unfold)', tip);
         for (const line of history.split('\n').filter(Boolean)) {
             const [branch, sha, extra] = line.split(' ');
+            if (firstParent && (extra !== undefined || !/^[a-f0-9]{40}$/.test(sha))) return () => 'unknown';
             if (!recorded.has(branch)) recorded.set(branch, extra ? null : sha);
         }
     } catch { return () => 'unknown'; }
@@ -87,10 +105,10 @@ export function featureStatus({ root, git: { remote, dev, main, feature } }) {
             }
         } catch { /* No fallback to stale tracking refs. */ }
     }
-    const inDev = target(root, tips.get(dev)), inMain = target(root, tips.get(main));
+    const inDev = integrationStatus(root, tips.get(dev)), inMain = integrationStatus(root, tips.get(main), false);
     return refs.map(line => {
         const [branch, sha] = line.split(' ');
-        const changes = trees.has(branch) ? changedFiles(trees.get(branch), branch, sha) : 0;
+        const changes = trees.has(branch) ? worktreeState(trees.get(branch), branch, sha).count : 0;
         return { branch, sha, changes, dev: inDev(branch, sha, changes), main: inMain(branch, sha, changes) };
     });
 }
